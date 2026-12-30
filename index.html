@@ -1,1 +1,186 @@
 
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vacaciones del equipo</title>
+<style>
+*{box-sizing:border-box}
+body{font-family:Arial,sans-serif;background:#f3f5f9;color:#202b3c;margin:0;padding:20px}
+main{max-width:850px;margin:auto}
+.card{background:white;border-radius:14px;padding:18px;margin:14px 0;box-shadow:0 2px 12px #0000000c}
+h1{font-size:25px}
+input,select,button{padding:12px;border:1px solid #d5dbe5;border-radius:8px;font-size:16px;margin:5px 0}
+button{background:#2457d6;color:white;border:0;cursor:pointer}
+button.secondary{background:#e8edf7;color:#24334c}
+button.danger{background:#c0392b}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>*{flex:1;min-width:120px}
+.hidden{display:none}
+.person{padding:9px;border-radius:8px;margin:6px 0;background:#edf2fa}
+.conflict{background:#ffe1e1;border-left:5px solid #d32f2f}
+.day{min-height:75px;border:1px solid #e1e5ed;padding:5px;font-size:12px;background:white}
+.days{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
+.day strong{display:block}
+.tag{display:block;border-radius:4px;padding:3px;margin-top:3px;background:#dce8ff;overflow-wrap:anywhere}
+.tag.conflict{background:#ffcaca}
+.small{color:#697386;font-size:13px}
+</style>
+</head>
+<body>
+<main>
+<section id="login" class="card">
+<h1>🏖️ Vacaciones del equipo</h1>
+<p>Selecciona tu usuario e introduce tu PIN.</p>
+<select id="user">
+<option value="">Seleccionar usuario</option>
+<option value="sergio">Sergio</option>
+<option value="yeray">Yeray</option>
+<option value="jose">Jose</option>
+<option value="alberto">Alberto</option>
+<option value="manolo">Manolo</option>
+</select>
+<input id="pin" type="password" placeholder="PIN o contraseña">
+<button id="loginBtn">Entrar</button>
+<p id="loginError" class="small"></p>
+</section>
+
+<section id="app" class="hidden">
+<div class="card">
+<div class="row">
+<h1>🏖️ Vacaciones</h1>
+<button id="logout" class="secondary">Cerrar sesión</button>
+</div>
+<p id="welcome"></p>
+<div class="row">
+<select id="year">
+<option>2027</option><option>2028</option><option>2029</option>
+<option>2030</option><option>2031</option><option>2032</option>
+<option>2033</option><option>2034</option><option>2035</option>
+</select>
+<button id="prev">◀</button>
+<strong id="monthTitle"></strong>
+<button id="next">▶</button>
+</div>
+<div class="days" id="calendar"></div>
+<p class="small">Los periodos coincidentes se muestran en rojo.</p>
+</div>
+
+<div class="card">
+<h2>Añadir vacaciones</h2>
+<div class="row">
+<label>Desde <input type="date" id="start"></label>
+<label>Hasta <input type="date" id="end"></label>
+</div>
+<input id="note" placeholder="Nota opcional">
+<button id="add">Guardar periodo</button>
+<p id="addMsg" class="small"></p>
+</div>
+
+<div class="card">
+<h2>Periodos del equipo</h2>
+<div id="periods"></div>
+</div>
+</section>
+</main>
+
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,signOut,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import {getFirestore,collection,addDoc,deleteDoc,doc,onSnapshot,query,orderBy} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const firebaseConfig = {
+apiKey: "AIzaSyDI-WM7W6TjmJGE7Z_5_T84uhyvAv7gprQ",
+authDomain: "vacaciones-micro.firebaseapp.com",
+projectId: "vacaciones-micro",
+storageBucket: "vacaciones-micro.firebasestorage.app",
+messagingSenderId: "775878026344",
+appId: "1:775878026344:web:4f57f85309f51fab7c07dd",
+measurementId: "G-V1Z17ZQLD6"
+};
+
+const appFirebase=initializeApp(firebaseConfig);
+const auth=getAuth(appFirebase);
+const db=getFirestore(appFirebase);
+const users={
+sergio:"sergio@vacaciones-equipo.app",
+yeray:"yeray@vacaciones-equipo.app",
+jose:"jose@vacaciones-equipo.app",
+alberto:"alberto@vacaciones-equipo.app",
+manolo:"manolo@vacaciones-equipo.app"
+};
+const names={sergio:"Sergio",yeray:"Yeray",jose:"Jose",alberto:"Alberto",manolo:"Manolo"};
+let current=null,periods=[],month=new Date().getMonth(),year=2027,unsubscribe=null;
+
+const $=id=>document.getElementById(id);
+$("loginBtn").onclick=async()=>{
+const u=$("user").value,p=$("pin").value;
+if(!u||!p){$("loginError").textContent="Selecciona usuario e introduce el PIN.";return}
+try{await signInWithEmailAndPassword(auth,users[u],p)}
+catch(e){$("loginError").textContent="Usuario o PIN incorrecto."}
+};
+$("logout").onclick=()=>signOut(auth);
+onAuthStateChanged(auth,user=>{
+if(unsubscribe){unsubscribe();unsubscribe=null}
+current=user;
+$("login").classList.toggle("hidden",!!user);
+$("app").classList.toggle("hidden",!user);
+if(user){
+const key=Object.keys(users).find(k=>users[k]===user.email);
+$("welcome").textContent="Sesión de "+names[key];
+unsubscribe=onSnapshot(query(collection(db,"vacations"),orderBy("start")),snap=>{
+periods=snap.docs.map(d=>({id:d.id,...d.data()}));
+render();
+},e=>alert("Error leyendo calendario: "+e.message));
+}
+});
+$("year").onchange=()=>{year=Number($("year").value);render()};
+$("prev").onclick=()=>{month--;if(month<0){month=11;year--}syncYear();render()};
+$("next").onclick=()=>{month++;if(month>11){month=0;year++}syncYear();render()};
+function syncYear(){$("year").value=year}
+$("add").onclick=async()=>{
+const start=$("start").value,end=$("end").value;
+if(!start||!end||end<start){$("addMsg").textContent="Revisa las fechas.";return}
+const key=Object.keys(users).find(k=>users[k]===current.email);
+try{
+await addDoc(collection(db,"vacations"),{
+ownerUid:current.uid,ownerName:names[key],start,end,
+note:$("note").value,createdAt:Date.now()
+});
+$("addMsg").textContent="Periodo guardado.";
+$("note").value="";$("start").value="";$("end").value="";
+}catch(e){$("addMsg").textContent="No se pudo guardar: "+e.message}
+};
+async function removePeriod(p){
+if(p.ownerUid!==current.uid)return;
+if(confirm("¿Eliminar este periodo?"))await deleteDoc(doc(db,"vacations",p.id));
+}
+function overlaps(a,b){return a.start<=b.end&&b.start<=a.end}
+function conflict(p){return periods.some(q=>q.id!==p.id&&overlaps(p,q))}
+function render(){
+$("monthTitle").textContent=new Date(year,month).toLocaleDateString("es-ES",{month:"long",year:"numeric"});
+const first=new Date(year,month,1),offset=(first.getDay()+6)%7;
+const count=new Date(year,month+1,0).getDate();
+let html=["L","M","X","J","V","S","D"].map(x=>`<div class="day"><strong>${x}</strong></div>`).join("");
+for(let i=0;i<offset;i++)html+='<div class="day"></div>';
+for(let d=1;d<=count;d++){
+const date=`${year}-${String(month+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+const matches=periods.filter(p=>p.start<=date&&p.end>=date);
+html+=`<div class="day"><strong>${d}</strong>${matches.map(p=>`<span class="tag ${conflict(p)?"conflict":""}">${p.ownerName}</span>`).join("")}</div>`;
+}
+$("calendar").innerHTML=html;
+$("periods").innerHTML=periods.filter(p=>p.start.startsWith(String(year))).map(p=>`
+<div class="person ${conflict(p)?"conflict":""}">
+<strong>${p.ownerName}</strong> · ${p.start} → ${p.end}
+${p.note?`<br>${escapeHtml(p.note)}`:""}
+${conflict(p)?"<br>⚠️ Coincide con otro periodo":""}
+${p.ownerUid===current.uid?`<br><button class="danger" data-delete="${p.id}">Eliminar</button>`:""}
+</div>`).join("")||"No hay periodos este año.";
+document.querySelectorAll("[data-delete]").forEach(b=>b.onclick=()=>removePeriod(periods.find(p=>p.id===b.dataset.delete)));
+}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+</script>
+</body>
+</html>
+
